@@ -110,7 +110,7 @@ class IsobatasOverlay(private val b: Batimetria, private val densidad: Float) : 
                     pj.toPixels(geo, p)
                     val t = iso.metros.toString()
                     val w = cota.measureText(t) / 2 + 3
-                    c.drawRect(p.x - w, p.y - cota.textSize, p.x + w, p.y + 4, fondo)
+                    c.drawRect(p.x - w, p.y - cota.textSize, p.x + w, p.y + 4f, fondo)
                     c.drawText(t, p.x.toFloat(), p.y.toFloat(), cota)
                     n += pasoEtiqueta
                 }
