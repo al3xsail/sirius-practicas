@@ -7,6 +7,9 @@ App Android para la tablet del barco Sirius (Escola Nàutica Sirius, Cullera).
 - Detecta las prácticas (al navegar a más de 1,5 nudos) o se inician/terminan con un botón.
 - Envía cada práctica por 4G a `https://sirius.reservanautica.es/api/ais/salidas`
   (multipart: `bruto` .nmea, `ruta` .gpx, `resumen` JSON con uid y SHA-256), con cola y reintentos.
+- Batimetría oficial de la UE (EMODnet, CC BY 4.0) como mapa base, con isobatas vectoriales de 2, 5, 10, 20, 30,
+  50, 100… m calculadas de la rejilla EMODnet (`assets/isobatas.json`, `assets/profundidad.bin`), fondo aproximado
+  en la posición del barco y aviso de poco fondo (< 3 m navegando).
 - Mapa con el Sirius y los barcos AIS sobre la **carta náutica 475 del IHM** (Del río Bullent al cabo Cullera,
   1:50 000) georreferenciada y sin conexión (`app/src/main/assets/carta475.mbtiles`), con OpenStreetMap y
   OpenSeaMap fuera de la carta. Al tocar un barco: nombre, MMSI, velocidad, rumbo, distancia, demora, CPA y TCPA.

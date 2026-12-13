@@ -126,13 +126,24 @@ fun Pantalla(alPantallaEncendida: (Boolean) -> Unit) {
     var modo by remember { mutableStateOf(ModoMapa.BATIMETRIA) }
     var descargando by remember { mutableStateOf<String?>(null) }
     val partesMapa = remember { mutableStateOf<PartesMapa?>(null) }
+    val batimetria = remember { Batimetria.cargar(ctx) }
     var seleccionado by remember { mutableStateOf<Long?>(null) }
 
     LaunchedEffect(c.pantallaEncendida) { alPantallaEncendida(c.pantallaEncendida) }
 
     Row(Modifier.fillMaxSize()) {
         Box(Modifier.weight(0.64f).fillMaxHeight().clipToBounds()) {
-            VistaMapa(e, c.barco, seguir, modo, seleccionado, { seleccionado = it }, { partesMapa.value = it }, Modifier.fillMaxSize())
+            VistaMapa(e, c.barco, batimetria, seguir, modo, seleccionado, { seleccionado = it }, { partesMapa.value = it }, Modifier.fillMaxSize())
+            val yo = e.propio
+            val sonda = yo?.let { batimetria?.profundidad(it.lat, it.lon) }
+            if (yo != null && yo.sog >= 1.5 && sonda != null && sonda < 3.0) {
+                Text(
+                    "Poco fondo según la batimetría: unos %.1f m".format(sonda),
+                    color = Color.White, fontWeight = FontWeight.Medium,
+                    modifier = Modifier.align(Alignment.TopCenter).padding(top = 72.dp)
+                        .background(ROJO, RoundedCornerShape(8.dp)).padding(horizontal = 14.dp, vertical = 8.dp),
+                )
+            }
             Row(Modifier.align(Alignment.TopStart).padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(
                     onClick = { seguir = !seguir },
@@ -154,6 +165,7 @@ fun Pantalla(alPantallaEncendida: (Boolean) -> Unit) {
         Panel(
             e = e,
             c = c,
+            batimetria = batimetria,
             modifier = Modifier.weight(0.36f).fillMaxHeight().background(FONDO).padding(16.dp),
             alIniciar = { RegistroService.ordenar(ctx, RegistroService.ACCION_INICIAR) },
             alTerminar = { confirmarFin = true },
@@ -205,6 +217,7 @@ fun Pantalla(alPantallaEncendida: (Boolean) -> Unit) {
 fun VistaMapa(
     e: EstadoUi,
     nombre: String,
+    batimetria: Batimetria?,
     seguir: Boolean,
     modo: ModoMapa,
     seleccionado: Long?,
@@ -213,7 +226,7 @@ fun VistaMapa(
     modifier: Modifier,
 ) {
     val ctx = LocalContext.current
-    val partes = remember { Mapa.crear(ctx) { alSeleccionar(it) } }
+    val partes = remember { Mapa.crear(ctx, batimetria) { alSeleccionar(it) } }
     LaunchedEffect(partes) { alCrear(partes) }
     DisposableEffect(Unit) {
         partes.mapa.onResume()
@@ -287,6 +300,7 @@ fun FichaBarco(b: Barco, propio: Fix?, alCerrar: () -> Unit, modifier: Modifier 
 fun Panel(
     e: EstadoUi,
     c: Config,
+    batimetria: Batimetria?,
     modifier: Modifier,
     alIniciar: () -> Unit,
     alTerminar: () -> Unit,
@@ -322,11 +336,19 @@ fun Panel(
             )
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val sonda = e.propio?.let { batimetria?.profundidad(it.lat, it.lon) }
+            Etiqueta(
+                if (sonda != null) "Fondo aprox. %.0f m".format(sonda) else "Fondo: –",
+                if (sonda != null && sonda < 3) ROJO else AZUL, Modifier.weight(1f),
+            )
             Etiqueta("${e.barcos.size} barcos AIS", GRIS, Modifier.weight(1f))
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Etiqueta(
                 if (e.internet) "Internet OK" else "Sin internet",
                 if (e.internet) VERDE else AMBAR, Modifier.weight(1f),
             )
+            Spacer(Modifier.weight(1f))
         }
 
         // Patrón

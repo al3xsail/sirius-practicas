@@ -29,6 +29,7 @@ class PartesMapa(
     val barcos: BarcosOverlay,
     val ruta: Polyline,
     val carta: TilesOverlay?,
+    val isobatas: IsobatasOverlay?,
 )
 
 /** 0 = batimetría EMODnet (UE), 1 = carta 475 del IHM, 2 = mapa de calles OSM. */
@@ -57,6 +58,7 @@ object Mapa {
         val base = if (modo == ModoMapa.CALLES) TileSourceFactory.MAPNIK else EMODNET
         if (p.mapa.tileProvider.tileSource.name() != base.name()) p.mapa.setTileSource(base)
         p.carta?.isEnabled = modo == ModoMapa.CARTA
+        p.isobatas?.isEnabled = modo != ModoMapa.CARTA
     }
 
     /** Descarga la batimetría y las marcas de la zona hasta zoom 14 para usarla sin internet. */
@@ -99,7 +101,7 @@ object Mapa {
         null
     }
 
-    fun crear(ctx: Context, alTocarBarco: (Long?) -> Unit): PartesMapa {
+    fun crear(ctx: Context, batimetria: Batimetria?, alTocarBarco: (Long?) -> Unit): PartesMapa {
         val app = ctx.applicationContext
         val mapa = MapView(ctx)
         mapa.setTileSource(EMODNET)
@@ -127,6 +129,10 @@ object Mapa {
         }
         carta?.let { mapa.overlays.add(it) }
 
+        // Isobatas vectoriales calculadas de la batimetría EMODnet
+        val isobatas = batimetria?.let { IsobatasOverlay(it, ctx.resources.displayMetrics.density) }
+        isobatas?.let { mapa.overlays.add(it) }
+
         val ruta = Polyline(mapa).apply {
             outlinePaint.color = Color.parseColor("#185FA5")
             outlinePaint.strokeWidth = 6f
@@ -135,7 +141,7 @@ object Mapa {
 
         val barcos = BarcosOverlay(ctx.resources.displayMetrics.density, alTocarBarco)
         mapa.overlays.add(barcos)
-        return PartesMapa(mapa, barcos, ruta, carta)
+        return PartesMapa(mapa, barcos, ruta, carta, isobatas)
     }
 }
 
