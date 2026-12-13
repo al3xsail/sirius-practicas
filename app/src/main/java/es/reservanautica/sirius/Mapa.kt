@@ -8,6 +8,8 @@ import android.graphics.Path
 import android.graphics.Point
 import android.view.MotionEvent
 import org.osmdroid.config.Configuration
+import org.osmdroid.tileprovider.cachemanager.CacheManager
+import org.osmdroid.util.BoundingBox
 import org.osmdroid.tileprovider.MapTileProviderBasic
 import org.osmdroid.tileprovider.modules.OfflineTileProvider
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory
@@ -29,8 +31,52 @@ class PartesMapa(
     val carta: TilesOverlay?,
 )
 
+/** 0 = batimetría EMODnet (UE), 1 = carta 475 del IHM, 2 = mapa de calles OSM. */
+enum class ModoMapa(val texto: String) {
+    BATIMETRIA("Batimetría UE"),
+    CARTA("Carta 475"),
+    CALLES("Mapa de calles");
+
+    fun siguiente(): ModoMapa = entries[(ordinal + 1) % entries.size]
+}
+
 object Mapa {
     private const val CARTA = "carta475.mbtiles"
+
+    /** Batimetría oficial de la UE (EMODnet, licencia CC BY 4.0), con tierra. */
+    val EMODNET = XYTileSource(
+        "EMODnet", 3, 15, 256, ".png",
+        arrayOf("https://tiles.emodnet-bathymetry.eu/latest/mean_atlas_land/web_mercator/"),
+        "© EMODnet Bathymetry Consortium",
+    )
+
+    /** Zona que se guarda para navegar sin internet (Cullera y alrededores). */
+    val ZONA = BoundingBox(39.35, 0.50, 38.80, -0.45)
+
+    fun aplicarModo(p: PartesMapa, modo: ModoMapa) {
+        val base = if (modo == ModoMapa.CALLES) TileSourceFactory.MAPNIK else EMODNET
+        if (p.mapa.tileProvider.tileSource.name() != base.name()) p.mapa.setTileSource(base)
+        p.carta?.isEnabled = modo == ModoMapa.CARTA
+    }
+
+    /** Descarga la batimetría y las marcas de la zona hasta zoom 14 para usarla sin internet. */
+    fun descargarZona(ctx: Context, p: PartesMapa, alTerminar: (Boolean) -> Unit) {
+        val anterior = p.mapa.tileProvider.tileSource
+        p.mapa.setTileSource(EMODNET)
+        CacheManager(p.mapa).downloadAreaAsync(ctx, ZONA, 8, 14, object : CacheManager.CacheManagerCallback {
+            override fun onTaskComplete() {
+                p.mapa.setTileSource(anterior)
+                alTerminar(true)
+            }
+            override fun onTaskFailed(errors: Int) {
+                p.mapa.setTileSource(anterior)
+                alTerminar(errors == 0)
+            }
+            override fun updateProgress(progress: Int, currentZoomLevel: Int, zoomMin: Int, zoomMax: Int) {}
+            override fun downloadStarted() {}
+            override fun setPossibleTilesInArea(total: Int) {}
+        })
+    }
 
     fun configurar(ctx: Context) {
         val c = Configuration.getInstance()
@@ -56,7 +102,7 @@ object Mapa {
     fun crear(ctx: Context, alTocarBarco: (Long?) -> Unit): PartesMapa {
         val app = ctx.applicationContext
         val mapa = MapView(ctx)
-        mapa.setTileSource(TileSourceFactory.MAPNIK)
+        mapa.setTileSource(EMODNET)
         mapa.setMultiTouchControls(true)
         mapa.controller.setZoom(14.0)
         mapa.controller.setCenter(GeoPoint(39.1573, -0.2517)) // Cullera

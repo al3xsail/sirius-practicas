@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -53,6 +54,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -121,24 +123,29 @@ fun Pantalla(alPantallaEncendida: (Boolean) -> Unit) {
     var verAjustes by remember { mutableStateOf(false) }
     var confirmarFin by remember { mutableStateOf(false) }
     var seguir by remember { mutableStateOf(true) }
-    var verCarta by remember { mutableStateOf(true) }
+    var modo by remember { mutableStateOf(ModoMapa.BATIMETRIA) }
+    var descargando by remember { mutableStateOf<String?>(null) }
+    val partesMapa = remember { mutableStateOf<PartesMapa?>(null) }
     var seleccionado by remember { mutableStateOf<Long?>(null) }
 
     LaunchedEffect(c.pantallaEncendida) { alPantallaEncendida(c.pantallaEncendida) }
 
     Row(Modifier.fillMaxSize()) {
-        Box(Modifier.weight(0.64f).fillMaxHeight()) {
-            VistaMapa(e, c.barco, seguir, verCarta, seleccionado, { seleccionado = it }, Modifier.fillMaxSize())
+        Box(Modifier.weight(0.64f).fillMaxHeight().clipToBounds()) {
+            VistaMapa(e, c.barco, seguir, modo, seleccionado, { seleccionado = it }, { partesMapa.value = it }, Modifier.fillMaxSize())
             Row(Modifier.align(Alignment.TopStart).padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(
                     onClick = { seguir = !seguir },
                     colors = ButtonDefaults.buttonColors(containerColor = if (seguir) AZUL else GRIS),
                 ) { Text(if (seguir) "Centrado en el ${c.barco}" else "Mapa libre") }
-                Button(
-                    onClick = { verCarta = !verCarta },
-                    colors = ButtonDefaults.buttonColors(containerColor = if (verCarta) AZUL else GRIS),
-                ) { Text(if (verCarta) "Carta 475" else "Solo mapa") }
+                Button(onClick = { modo = modo.siguiente() }) { Text(modo.texto) }
             }
+            Text(
+                if (modo == ModoMapa.CALLES) "© OpenStreetMap" else "Batimetría © EMODnet · marcas © OpenSeaMap",
+                fontSize = 11.sp,
+                color = GRIS,
+                modifier = Modifier.align(Alignment.BottomEnd).background(Color(0xCCFFFFFF)).padding(horizontal = 6.dp, vertical = 2.dp),
+            )
             val sel = e.barcos.firstOrNull { it.mmsi == seleccionado }
             if (sel != null) {
                 FichaBarco(sel, e.propio, { seleccionado = null }, Modifier.align(Alignment.BottomStart).padding(12.dp))
@@ -147,7 +154,7 @@ fun Pantalla(alPantallaEncendida: (Boolean) -> Unit) {
         Panel(
             e = e,
             c = c,
-            modifier = Modifier.weight(0.36f).fillMaxHeight().padding(16.dp),
+            modifier = Modifier.weight(0.36f).fillMaxHeight().background(FONDO).padding(16.dp),
             alIniciar = { RegistroService.ordenar(ctx, RegistroService.ACCION_INICIAR) },
             alTerminar = { confirmarFin = true },
             alEnviar = { RegistroService.ordenar(ctx, RegistroService.ACCION_ENVIAR) },
@@ -174,6 +181,16 @@ fun Pantalla(alPantallaEncendida: (Boolean) -> Unit) {
     if (verAjustes) {
         DialogoAjustes(
             inicial = c,
+            descarga = descargando,
+            alDescargar = {
+                val p = partesMapa.value
+                if (p != null) {
+                    descargando = "Descargando mapas…"
+                    Mapa.descargarZona(ctx, p) { ok ->
+                        descargando = if (ok) "Mapas guardados para usar sin internet" else "La descarga no terminó. Inténtalo con buena cobertura."
+                    }
+                }
+            },
             alCerrar = { verAjustes = false },
             alGuardar = { nueva ->
                 Ajustes.guardar(ctx, nueva)
@@ -189,13 +206,15 @@ fun VistaMapa(
     e: EstadoUi,
     nombre: String,
     seguir: Boolean,
-    verCarta: Boolean,
+    modo: ModoMapa,
     seleccionado: Long?,
     alSeleccionar: (Long?) -> Unit,
+    alCrear: (PartesMapa) -> Unit,
     modifier: Modifier,
 ) {
     val ctx = LocalContext.current
     val partes = remember { Mapa.crear(ctx) { alSeleccionar(it) } }
+    LaunchedEffect(partes) { alCrear(partes) }
     DisposableEffect(Unit) {
         partes.mapa.onResume()
         onDispose {
@@ -211,7 +230,7 @@ fun VistaMapa(
             partes.barcos.barcos = e.barcos
             partes.barcos.nombrePropio = nombre
             partes.barcos.seleccionado = seleccionado
-            partes.carta?.isEnabled = verCarta
+            Mapa.aplicarModo(partes, modo)
             partes.ruta.setPoints(e.ruta.map { GeoPoint(it.lat, it.lon) })
             if (seguir) e.propio?.let { mapa.controller.setCenter(GeoPoint(it.lat, it.lon)) }
             mapa.invalidate()
@@ -287,6 +306,8 @@ fun Panel(
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("${c.barco} · prácticas", fontSize = 22.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
             Text(hora(ahora), fontSize = 18.sp, color = GRIS)
+            Spacer(Modifier.width(8.dp))
+            OutlinedButton(onClick = alAjustes) { Text("Ajustes") }
         }
 
         // Estado de las conexiones
@@ -376,10 +397,6 @@ fun Panel(
                 HorizontalDivider(color = Color(0x14000000))
             }
         }
-
-        OutlinedButton(onClick = alAjustes, modifier = Modifier.fillMaxWidth()) {
-            Text("Ajustes · v${BuildInfo.version(LocalContext.current)}")
-        }
     }
 }
 
@@ -422,7 +439,13 @@ fun Dato(titulo: String, valor: String, modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun DialogoAjustes(inicial: Config, alCerrar: () -> Unit, alGuardar: (Config) -> Unit) {
+fun DialogoAjustes(
+    inicial: Config,
+    descarga: String?,
+    alDescargar: () -> Unit,
+    alCerrar: () -> Unit,
+    alGuardar: (Config) -> Unit,
+) {
     var url by remember { mutableStateOf(inicial.urlBase) }
     var clave by remember { mutableStateOf(inicial.clave) }
     var ip by remember { mutableStateOf(inicial.elfinIp) }
@@ -436,7 +459,7 @@ fun DialogoAjustes(inicial: Config, alCerrar: () -> Unit, alGuardar: (Config) ->
 
     AlertDialog(
         onDismissRequest = alCerrar,
-        title = { Text("Ajustes") },
+        title = { Text("Ajustes · versión ${BuildInfo.version(LocalContext.current)}") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()).width(520.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(url, { url = it }, label = { Text("Dirección de ReservaNáutica") }, singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -461,6 +484,14 @@ fun DialogoAjustes(inicial: Config, alCerrar: () -> Unit, alGuardar: (Config) ->
                     Text("Mantener la pantalla encendida", modifier = Modifier.weight(1f))
                     Switch(checked = pantalla, onCheckedChange = { pantalla = it })
                 }
+                HorizontalDivider()
+                Text("Mapas sin internet", fontWeight = FontWeight.Medium)
+                Text(
+                    "Guarda la batimetría de Cullera y alrededores (unos 50–100 MB, una sola vez). Mejor con WiFi o buena cobertura.",
+                    fontSize = 13.sp, color = GRIS,
+                )
+                OutlinedButton(onClick = alDescargar) { Text("Descargar mapas de la zona") }
+                descarga?.let { Text(it, fontSize = 13.sp) }
                 error?.let { Text(it, color = ROJO, fontSize = 13.sp) }
             }
         },
