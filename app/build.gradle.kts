@@ -47,6 +47,9 @@ android {
     buildFeatures {
         compose = true
     }
+    androidResources {
+        noCompress += "mbtiles"
+    }
 }
 
 dependencies {

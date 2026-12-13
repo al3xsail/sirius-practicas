@@ -121,17 +121,28 @@ fun Pantalla(alPantallaEncendida: (Boolean) -> Unit) {
     var verAjustes by remember { mutableStateOf(false) }
     var confirmarFin by remember { mutableStateOf(false) }
     var seguir by remember { mutableStateOf(true) }
+    var verCarta by remember { mutableStateOf(true) }
+    var seleccionado by remember { mutableStateOf<Long?>(null) }
 
     LaunchedEffect(c.pantallaEncendida) { alPantallaEncendida(c.pantallaEncendida) }
 
     Row(Modifier.fillMaxSize()) {
         Box(Modifier.weight(0.64f).fillMaxHeight()) {
-            VistaMapa(e, c.barco, seguir, Modifier.fillMaxSize())
-            Button(
-                onClick = { seguir = !seguir },
-                modifier = Modifier.align(Alignment.TopStart).padding(12.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = if (seguir) AZUL else GRIS),
-            ) { Text(if (seguir) "Centrado en el ${c.barco}" else "Mapa libre") }
+            VistaMapa(e, c.barco, seguir, verCarta, seleccionado, { seleccionado = it }, Modifier.fillMaxSize())
+            Row(Modifier.align(Alignment.TopStart).padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = { seguir = !seguir },
+                    colors = ButtonDefaults.buttonColors(containerColor = if (seguir) AZUL else GRIS),
+                ) { Text(if (seguir) "Centrado en el ${c.barco}" else "Mapa libre") }
+                Button(
+                    onClick = { verCarta = !verCarta },
+                    colors = ButtonDefaults.buttonColors(containerColor = if (verCarta) AZUL else GRIS),
+                ) { Text(if (verCarta) "Carta 475" else "Solo mapa") }
+            }
+            val sel = e.barcos.firstOrNull { it.mmsi == seleccionado }
+            if (sel != null) {
+                FichaBarco(sel, e.propio, { seleccionado = null }, Modifier.align(Alignment.BottomStart).padding(12.dp))
+            }
         }
         Panel(
             e = e,
@@ -174,28 +185,83 @@ fun Pantalla(alPantallaEncendida: (Boolean) -> Unit) {
 }
 
 @Composable
-fun VistaMapa(e: EstadoUi, nombre: String, seguir: Boolean, modifier: Modifier) {
+fun VistaMapa(
+    e: EstadoUi,
+    nombre: String,
+    seguir: Boolean,
+    verCarta: Boolean,
+    seleccionado: Long?,
+    alSeleccionar: (Long?) -> Unit,
+    modifier: Modifier,
+) {
     val ctx = LocalContext.current
-    val partes = remember { Mapa.crear(ctx) }
+    val partes = remember { Mapa.crear(ctx) { alSeleccionar(it) } }
     DisposableEffect(Unit) {
-        partes.first.onResume()
+        partes.mapa.onResume()
         onDispose {
-            partes.first.onPause()
-            partes.first.onDetach()
+            partes.mapa.onPause()
+            partes.mapa.onDetach()
         }
     }
     AndroidView(
-        factory = { partes.first },
+        factory = { partes.mapa },
         modifier = modifier,
         update = { mapa ->
-            partes.second.propio = e.propio
-            partes.second.barcos = e.barcos
-            partes.second.nombrePropio = nombre
-            partes.third.setPoints(e.ruta.map { GeoPoint(it.lat, it.lon) })
+            partes.barcos.propio = e.propio
+            partes.barcos.barcos = e.barcos
+            partes.barcos.nombrePropio = nombre
+            partes.barcos.seleccionado = seleccionado
+            partes.carta?.isEnabled = verCarta
+            partes.ruta.setPoints(e.ruta.map { GeoPoint(it.lat, it.lon) })
             if (seguir) e.propio?.let { mapa.controller.setCenter(GeoPoint(it.lat, it.lon)) }
             mapa.invalidate()
         },
     )
+}
+
+@Composable
+fun FichaBarco(b: Barco, propio: Fix?, alCerrar: () -> Unit, modifier: Modifier = Modifier) {
+    val r = propio?.let { Navegacion.relativo(it, b) }
+    Card(
+        colors = CardDefaults.cardColors(containerColor = Color.White),
+        shape = RoundedCornerShape(12.dp),
+        modifier = modifier.width(380.dp),
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(b.nombre ?: "Sin nombre", fontSize = 18.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                TextButton(onClick = alCerrar) { Text("Cerrar") }
+            }
+            Text("MMSI ${b.mmsi}", fontSize = 14.sp, color = GRIS)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Dato("Velocidad", b.sog?.let { "%.1f kn".format(it) } ?: "–", Modifier.weight(1f))
+                Dato("Rumbo", b.cog?.let { "%03.0f°".format(it) } ?: "–", Modifier.weight(1f))
+            }
+            if (r != null) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Dato("Distancia", "%.2f mn".format(r.distancia), Modifier.weight(1f))
+                    Dato("Demora", "%03.0f°".format(r.demora), Modifier.weight(1f))
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Dato("CPA", r.cpa?.let { "%.2f mn".format(it) } ?: "–", Modifier.weight(1f))
+                    Dato(
+                        "TCPA",
+                        when {
+                            r.tcpaMin == null -> "–"
+                            r.tcpaMin < 0 -> "Se aleja"
+                            else -> "%.0f min".format(r.tcpaMin)
+                        },
+                        Modifier.weight(1f),
+                    )
+                }
+                val peligro = r.cpa != null && r.cpa < 0.5 && r.tcpaMin != null && r.tcpaMin in 0.0..20.0
+                if (peligro) Text("Atención: pasará a menos de 0,5 mn", color = ROJO, fontWeight = FontWeight.Medium)
+            } else {
+                Text("Sin posición propia: no se puede calcular distancia ni CPA.", fontSize = 13.sp, color = GRIS)
+            }
+            Text("Visto hace ${(System.currentTimeMillis() - b.visto) / 1000} s", fontSize = 12.sp, color = GRIS)
+        }
+    }
 }
 
 @Composable

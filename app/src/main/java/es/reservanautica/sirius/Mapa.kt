@@ -6,10 +6,13 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Point
+import android.view.MotionEvent
 import org.osmdroid.config.Configuration
 import org.osmdroid.tileprovider.MapTileProviderBasic
+import org.osmdroid.tileprovider.modules.OfflineTileProvider
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory
 import org.osmdroid.tileprovider.tilesource.XYTileSource
+import org.osmdroid.tileprovider.util.SimpleRegisterReceiver
 import org.osmdroid.util.GeoPoint
 import org.osmdroid.views.MapView
 import org.osmdroid.views.overlay.Overlay
@@ -17,8 +20,18 @@ import org.osmdroid.views.overlay.Polyline
 import org.osmdroid.views.overlay.TilesOverlay
 import java.io.File
 import kotlin.math.cos
+import kotlin.math.hypot
+
+class PartesMapa(
+    val mapa: MapView,
+    val barcos: BarcosOverlay,
+    val ruta: Polyline,
+    val carta: TilesOverlay?,
+)
 
 object Mapa {
+    private const val CARTA = "carta475.mbtiles"
+
     fun configurar(ctx: Context) {
         val c = Configuration.getInstance()
         c.userAgentValue = "SiriusPracticas/1.0 (" + ctx.packageName + ")"
@@ -28,24 +41,45 @@ object Mapa {
         c.tileFileSystemCacheTrimBytes = 500L * 1024 * 1024
     }
 
-    fun crear(ctx: Context): Triple<MapView, BarcosOverlay, Polyline> {
+    /** Copia la carta 475 (teselas MBTiles) de la app a la memoria de la tablet la primera vez. */
+    fun prepararCarta(ctx: Context): File? = try {
+        val destino = File(ctx.filesDir, CARTA)
+        val largo = ctx.assets.openFd(CARTA).use { it.length }
+        if (!destino.exists() || destino.length() != largo) {
+            ctx.assets.open(CARTA).use { inp -> destino.outputStream().use { inp.copyTo(it) } }
+        }
+        destino
+    } catch (e: Exception) {
+        null
+    }
+
+    fun crear(ctx: Context, alTocarBarco: (Long?) -> Unit): PartesMapa {
+        val app = ctx.applicationContext
         val mapa = MapView(ctx)
         mapa.setTileSource(TileSourceFactory.MAPNIK)
         mapa.setMultiTouchControls(true)
         mapa.controller.setZoom(14.0)
         mapa.controller.setCenter(GeoPoint(39.1573, -0.2517)) // Cullera
         mapa.setMinZoomLevel(5.0)
-        mapa.setMaxZoomLevel(18.0)
+        mapa.setMaxZoomLevel(16.0)
 
-        // Marcas náuticas de OpenSeaMap encima del mapa
-        val marcas = XYTileSource(
-            "OpenSeaMap", 6, 18, 256, ".png", arrayOf("https://tiles.openseamap.org/seamark/"),
-        )
-        val proveedor = MapTileProviderBasic(ctx.applicationContext, marcas)
-        val capaMarcas = TilesOverlay(proveedor, ctx.applicationContext)
+        // Marcas náuticas de OpenSeaMap (se ven fuera de la carta)
+        val marcas = XYTileSource("OpenSeaMap", 6, 18, 256, ".png", arrayOf("https://tiles.openseamap.org/seamark/"))
+        val capaMarcas = TilesOverlay(MapTileProviderBasic(app, marcas), app)
         capaMarcas.setLoadingBackgroundColor(Color.TRANSPARENT)
         capaMarcas.setLoadingLineColor(Color.TRANSPARENT)
         mapa.overlays.add(capaMarcas)
+
+        // Carta náutica 475 georreferenciada, sin conexión
+        val carta = prepararCarta(ctx)?.let { f ->
+            val proveedor = OfflineTileProvider(SimpleRegisterReceiver(app), arrayOf(f))
+            proveedor.setTileSource(XYTileSource("carta475", 10, 16, 256, ".webp", arrayOf()))
+            TilesOverlay(proveedor, app).apply {
+                setLoadingBackgroundColor(Color.TRANSPARENT)
+                setLoadingLineColor(Color.TRANSPARENT)
+            }
+        }
+        carta?.let { mapa.overlays.add(it) }
 
         val ruta = Polyline(mapa).apply {
             outlinePaint.color = Color.parseColor("#185FA5")
@@ -53,17 +87,18 @@ object Mapa {
         }
         mapa.overlays.add(ruta)
 
-        val barcos = BarcosOverlay(ctx.resources.displayMetrics.density)
+        val barcos = BarcosOverlay(ctx.resources.displayMetrics.density, alTocarBarco)
         mapa.overlays.add(barcos)
-        return Triple(mapa, barcos, ruta)
+        return PartesMapa(mapa, barcos, ruta, carta)
     }
 }
 
-/** Dibuja el propio barco y los barcos AIS con su rumbo y vector de 6 minutos. */
-class BarcosOverlay(private val densidad: Float) : Overlay() {
+/** Dibuja el propio barco y los barcos AIS con su rumbo y vector de 6 minutos. Al tocar uno, lo selecciona. */
+class BarcosOverlay(private val densidad: Float, private val alTocar: (Long?) -> Unit) : Overlay() {
     var propio: Fix? = null
     var nombrePropio: String = "Sirius"
     var barcos: List<Barco> = emptyList()
+    var seleccionado: Long? = null
 
     private val relleno = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val borde = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -74,6 +109,11 @@ class BarcosOverlay(private val densidad: Float) : Overlay() {
     private val vector = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = 1.5f * densidad
+    }
+    private val anillo = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 3f * densidad
+        color = Color.parseColor("#D85A30")
     }
     private val texto = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         textSize = 12f * densidad
@@ -94,6 +134,7 @@ class BarcosOverlay(private val densidad: Float) : Overlay() {
             val rumbo = b.rumboProa?.toDouble() ?: b.cog ?: 0.0
             dibujarVector(c, mapView, b.lat, b.lon, b.sog, b.cog, color)
             dibujarBarco(c, rumbo, color, 9f * densidad)
+            if (b.mmsi == seleccionado) c.drawCircle(p.x.toFloat(), p.y.toFloat(), 20f * densidad, anillo)
             etiqueta(c, b.nombre ?: b.mmsi.toString(), b.sog)
         }
         propio?.let { f ->
@@ -102,6 +143,22 @@ class BarcosOverlay(private val densidad: Float) : Overlay() {
             dibujarBarco(c, f.cog ?: 0.0, Color.parseColor("#185FA5"), 13f * densidad)
             etiqueta(c, nombrePropio, f.sog)
         }
+    }
+
+    override fun onSingleTapConfirmed(e: MotionEvent, mapView: MapView): Boolean {
+        val pj = mapView.projection
+        var mejor: Long? = null
+        var dist = 32f * densidad
+        for (b in barcos) {
+            pj.toPixels(GeoPoint(b.lat, b.lon), p)
+            val d = hypot(p.x - e.x, p.y - e.y)
+            if (d < dist) {
+                dist = d
+                mejor = b.mmsi
+            }
+        }
+        alTocar(mejor)
+        return mejor != null
     }
 
     private fun dibujarBarco(c: Canvas, rumbo: Double, color: Int, tam: Float) {
