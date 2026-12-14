@@ -35,14 +35,14 @@ class PartesMapa(
 /** 0 = batimetría EMODnet (UE), 1 = carta 475 del IHM, 2 = mapa de calles OSM. */
 enum class ModoMapa(val texto: String) {
     BATIMETRIA("Batimetría UE"),
-    CARTA("Carta 475"),
+    CARTA("Carta"),
     CALLES("Mapa de calles");
 
     fun siguiente(): ModoMapa = entries[(ordinal + 1) % entries.size]
 }
 
 object Mapa {
-    private const val CARTA = "carta475.mbtiles"
+    private const val CARTA = "carta_cullera.mbtiles"
 
     /** Batimetría oficial de la UE (EMODnet, licencia CC BY 4.0), con tierra. */
     val EMODNET = XYTileSource(
@@ -89,8 +89,9 @@ object Mapa {
         c.tileFileSystemCacheTrimBytes = 500L * 1024 * 1024
     }
 
-    /** Copia la carta 475 (teselas MBTiles) de la app a la memoria de la tablet la primera vez. */
+    /** Copia la carta de Cullera (teselas MBTiles) de la app a la memoria de la tablet la primera vez. */
     fun prepararCarta(ctx: Context): File? = try {
+        File(ctx.filesDir, "carta475.mbtiles").delete() // carta escaneada antigua
         val destino = File(ctx.filesDir, CARTA)
         val largo = ctx.assets.openFd(CARTA).use { it.length }
         if (!destino.exists() || destino.length() != largo) {
@@ -118,10 +119,10 @@ object Mapa {
         capaMarcas.setLoadingLineColor(Color.TRANSPARENT)
         mapa.overlays.add(capaMarcas)
 
-        // Carta náutica 475 georreferenciada, sin conexión
+        // Carta vectorial de Cullera georreferenciada, sin conexión
         val carta = prepararCarta(ctx)?.let { f ->
             val proveedor = OfflineTileProvider(SimpleRegisterReceiver(app), arrayOf(f))
-            proveedor.setTileSource(XYTileSource("carta475", 10, 16, 256, ".webp", arrayOf()))
+            proveedor.setTileSource(XYTileSource("cartaCullera", 10, 16, 256, ".webp", arrayOf()))
             TilesOverlay(proveedor, app).apply {
                 setLoadingBackgroundColor(Color.TRANSPARENT)
                 setLoadingLineColor(Color.TRANSPARENT)

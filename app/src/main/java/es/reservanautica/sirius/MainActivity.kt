@@ -123,7 +123,7 @@ fun Pantalla(alPantallaEncendida: (Boolean) -> Unit) {
     var verAjustes by remember { mutableStateOf(false) }
     var confirmarFin by remember { mutableStateOf(false) }
     var seguir by remember { mutableStateOf(true) }
-    var modo by remember { mutableStateOf(ModoMapa.BATIMETRIA) }
+    var modo by remember { mutableStateOf(ModoMapa.CARTA) }
     var descargando by remember { mutableStateOf<String?>(null) }
     val partesMapa = remember { mutableStateOf<PartesMapa?>(null) }
     val batimetria = remember { Batimetria.cargar(ctx) }
