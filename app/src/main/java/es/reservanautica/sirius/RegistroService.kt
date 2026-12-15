@@ -60,6 +60,8 @@ class RegistroService : Service() {
     @Volatile private var redMovil: Network? = null
     @Volatile private var socket: Socket? = null
     @Volatile private var conectado = false
+    private val ultimas = ArrayDeque<String>()
+    @Volatile private var bytesRecibidos = 0L
     @Volatile private var enviando = false
     @Volatile private var practicasCache: List<Practica> = emptyList()
     private var bloqueo: PowerManager.WakeLock? = null
@@ -180,6 +182,11 @@ class RegistroService : Service() {
                 val lector = BufferedReader(InputStreamReader(s.getInputStream(), Charsets.US_ASCII))
                 while (alcance.isActive) {
                     val l = lector.readLine() ?: break
+                    bytesRecibidos += l.length + 2
+                    synchronized(ultimas) {
+                        ultimas.addLast(hora(System.currentTimeMillis()) + "  " + l.take(90))
+                        while (ultimas.size > 25) ultimas.removeFirst()
+                    }
                     withContext(hilo) { registro.linea(l, System.currentTimeMillis()) }
                 }
             } catch (_: Exception) {
@@ -264,6 +271,8 @@ class RegistroService : Service() {
         Estado.ui.value = EstadoUi(
             elfinConectado = conectado,
             frasesMinuto = registro.frasesMinuto,
+            ultimasLineas = synchronized(ultimas) { ultimas.toList() },
+            bytesRecibidos = bytesRecibidos,
             propio = registro.propio?.takeIf { ahora - it.t < 5 * 60_000 },
             barcos = registro.barcos.values.toList(),
             activa = registro.activa,

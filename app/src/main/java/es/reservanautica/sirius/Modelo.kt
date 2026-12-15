@@ -43,6 +43,8 @@ data class EstadoUi(
     val elfinConectado: Boolean = false,
     val ultimaFrase: Long = 0,
     val frasesMinuto: Int = 0,
+    val ultimasLineas: List<String> = emptyList(),
+    val bytesRecibidos: Long = 0,
     val propio: Fix? = null,
     val barcos: List<Barco> = emptyList(),
     val activa: PracticaActiva? = null,

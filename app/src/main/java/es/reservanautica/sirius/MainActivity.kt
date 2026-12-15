@@ -13,6 +13,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -326,10 +328,21 @@ fun Panel(
 
         // Estado de las conexiones
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            var verDatos by remember { mutableStateOf(false) }
             Etiqueta(
-                if (e.elfinConectado) "AIS conectado" else "Sin AIS (WiFi Elfin)",
-                if (e.elfinConectado) VERDE else ROJO, Modifier.weight(1f),
+                when {
+                    !e.elfinConectado -> "Sin AIS (WiFi Elfin)"
+                    e.frasesMinuto == 0 -> "AIS sin datos · ver"
+                    else -> "AIS · ${e.frasesMinuto} frases/min"
+                },
+                when {
+                    !e.elfinConectado -> ROJO
+                    e.frasesMinuto == 0 -> AMBAR
+                    else -> VERDE
+                },
+                Modifier.weight(1f).clickable { verDatos = true },
             )
+            if (verDatos) DialogoDatos(e) { verDatos = false }
             Etiqueta(
                 if (e.propio != null) "Posición OK" else "Sin posición",
                 if (e.propio != null) VERDE else AMBAR, Modifier.weight(1f),
@@ -437,6 +450,32 @@ fun FilaPractica(p: Practica) {
         }
         Text(texto, fontSize = 13.sp, color = color)
     }
+}
+
+@Composable
+fun DialogoDatos(e: EstadoUi, alCerrar: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = alCerrar,
+        confirmButton = { TextButton(onClick = alCerrar) { Text("Cerrar") } },
+        title = { Text("Datos que llegan del AIS") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text(
+                    (if (e.elfinConectado) "Conectado al Elfin" else "No conectado al Elfin") +
+                        " · ${e.frasesMinuto} frases válidas/min · ${e.bytesRecibidos} bytes recibidos",
+                    fontSize = 14.sp,
+                )
+                Spacer(Modifier.height(8.dp))
+                if (e.ultimasLineas.isEmpty()) {
+                    Text("No ha llegado nada todavía. Comprueba que el AIS esté encendido.", fontSize = 14.sp, color = GRIS)
+                } else {
+                    e.ultimasLineas.asReversed().forEach {
+                        Text(it, fontSize = 12.sp, fontFamily = FontFamily.Monospace, maxLines = 1)
+                    }
+                }
+            }
+        },
+    )
 }
 
 @Composable
